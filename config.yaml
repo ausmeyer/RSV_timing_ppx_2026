@@ -1,0 +1,255 @@
+# RSV prophylaxis timing in 50 states and the District of Columbia
+
+# Data source - NSSP Emergency Department Visit Trajectories
+socrata:
+  dataset_id: "rdmq-nq56"
+  base_url: "https://data.cdc.gov/resource"
+  timeout: 30
+  max_retries: 3
+  page_size: 50000
+
+# Fields to extract from Socrata
+fields:
+  week_end: "week_end"
+  geography: "geography"
+  rsv_pct: "percent_visits_rsv"
+  rsv_pct_smoothed: "percent_visits_smoothed_rsv"
+  covid_pct: "percent_visits_covid"
+  flu_pct: "percent_visits_influenza"
+  combined_pct: "percent_visits_combined"
+
+# Data source - NHSN Weekly Hospital Respiratory Data (HRD)
+nhsn:
+  dataset_id: "ua7e-t2fy"
+  base_url: "https://data.cdc.gov/resource"
+  timeout: 30
+  max_retries: 3
+  page_size: 50000
+
+# Fields to extract from NHSN HRD
+nhsn_fields:
+  week_end: "weekendingdate"
+  jurisdiction: "jurisdiction"
+  rsv_ped_0_4: "numconfrsvnewadmped0to4"
+  rsv_ped_total: "totalconfrsvnewadmped"
+  rsv_total: "totalconfrsvnewadm"
+
+# Each run downloads the current public data for the original study period.
+analysis_data:
+  start_date: "2023-07-01"
+  end_date: "2026-06-20"
+  nssp:
+    filename: "nssp_raw_through_20260620.parquet"
+    columns: [week_end, jurisdiction, rsv_pct, rsv_pct_smoothed, covid_pct, flu_pct, combined_pct]
+  nhsn:
+    filename: "nhsn_raw_through_20260620.parquet"
+    columns: [week_end, jurisdiction, rsv_ped_0_4, rsv_ped_total, rsv_total]
+  census:
+    filename: "us_state_infant_population_2023_census_pep.csv"
+    url: "https://www2.census.gov/programs-surveys/popest/datasets/2020-2023/state/asrh/sc-est2023-alldata6.csv"
+  state_geometry:
+    source_filename: "cb_2022_us_state_20m.zip"
+    filename: "us_states_2022_shifted.rds"
+    url: "https://www2.census.gov/geo/tiger/GENZ2022/shp/cb_2022_us_state_20m.zip"
+
+# July-June seasons. Observations end at the cutoff above.
+seasons:
+  - name: "2023-2024"
+    start: "2023-07-01"
+    end: "2024-06-30"
+  - name: "2024-2025"
+    start: "2024-07-01"
+    end: "2025-06-30"
+  - name: "2025-2026"
+    start: "2025-07-01"
+    end: "2026-06-30"
+
+# A reporting jurisdiction contributes at least four weeks of admission data.
+nhsn_seasons:
+  - name: "2023-2024"
+    start: "2023-07-01"
+    end: "2024-06-30"
+    min_reporting_states: 45
+  - name: "2024-2025"
+    start: "2024-07-01"
+    end: "2025-06-30"
+    min_reporting_states: 40
+  - name: "2025-2026"
+    start: "2025-07-01"
+    end: "2026-06-30"
+    min_reporting_states: 40
+
+# Primary outcome fields
+primary_outcome: "rsv_pct"
+nhsn_primary_outcome: "rsv_ped_0_4"
+
+# All NHSN age strata to run burden analysis on
+nhsn_age_strata:
+  - col: "rsv_ped_0_4"
+    label: "Pediatric RSV hospital admissions, ages 0-4"
+    short_label: "Ages 0-4"
+  - col: "rsv_ped_total"
+    label: "Pediatric RSV hospital admissions, all pediatric"
+    short_label: "All pediatric"
+  - col: "rsv_total"
+    label: "RSV hospital admissions, all ages"
+    short_label: "All ages"
+
+# Labels used in figures and tables
+labels:
+  nssp_metric: "RSV ED visit percentage of total ED visits, all ages"
+  nhsn_metric: "Pediatric RSV hospital admissions, ages 0-4"
+  nssp_timeseries: "RSV ED visit %"
+  nhsn_timeseries: "RSV-associated hospital admissions"
+  nssp_fraction: "RSV ED visit percentage of total ED visits, all ages"
+  nhsn_fraction: "Pediatric RSV hospital admissions, ages 0-4"
+
+# Fixed prophylaxis window (per season year Y: Oct 1 Y to Mar 31 Y+1)
+fixed_window:
+  start_month: 10
+  start_day: 1
+  end_month: 3
+  end_day: 31
+
+# Analysis parameters
+analysis:
+  smoothing_window: 3
+  material_activity_threshold: 0.20
+  material_activity_sensitivity: 0.10
+  bootstrap_replicates: 10000
+  bootstrap_seed: 42
+
+# Alternative fixed prophylaxis windows evaluated in the analysis:
+#   baseline_oct_mar: Oct 1 - Mar 31
+#   early_sep_mar:    Sep 1 - Mar 31
+#   late_oct_apr:     Oct 1 - Apr 30
+#   year_round:       Jul 1 - Jun 30 (evaluated at steady state)
+
+# Each daily birth cohort is weighted by its exposure to observed RSV activity.
+infant_ppx_model:
+  enabled: true
+  scenario_label: "Seasonal coverage at first eligible visit"
+  # Probability of receipt among previously untreated infants with an eligible
+  # opportunity in one annual administration window. This is not a fresh chance
+  # at every visit.
+  uptake: 0.185
+  eligibility_max_age_months: 8
+  exposure_censor_age_months: 12
+  # Receipt history is carried across annual windows. An untreated infant remains
+  # eligible in a later annual window if still younger than 8 months and a modeled
+  # opportunity exists; a prior recipient is not redosed.
+  receipt_history_mode: "seasonal_coverage_first_visit"
+  program_start_season_year: 2023
+  protection_delay_days: 6       # median nirsevimab time to maximum concentration
+  protection_duration_days: 210
+  efficacy_profile: "piecewise_linear"
+  efficacy_curve_points:
+    # Smoothed hospitalization effectiveness from Moline et al. (2026).
+    # The model interpolates between points and ends protection at day 210.
+    - day: 0
+      efficacy: 0.0
+    - day: 6
+      efficacy: 0.936
+    - day: 45
+      efficacy: 0.807
+    - day: 210
+      efficacy: 0.77
+  first_outpatient_visit_days: [7, 14]
+  first_outpatient_visit_probabilities: [0.5, 0.5]
+  newborn_first_week_dose_probability: 0.381
+  routine_visit_on_time_probability: 0.59
+  routine_visit_delay_days: 14
+  well_child_visit_days: [7, 14, 30.4375, 60.875, 121.75, 182.625]
+  birth_weight_scheme: "uniform"  # uniform or seasonal_national
+  birth_month_weight_multipliers:
+    # Mild monthly birth-seasonality sensitivity. These are transparent national
+    # multipliers, not state-specific natality rates. Values are normalized
+    # during simulation; they only change the relative weight of birth cohorts.
+    1: 0.97
+    2: 0.91
+    3: 0.99
+    4: 0.97
+    5: 1.00
+    6: 1.00
+    7: 1.04
+    8: 1.07
+    9: 1.06
+    10: 1.03
+    11: 0.98
+    12: 0.98
+  # Sensitivity only: if an untreated infant is already born and age-eligible at
+  # window start but has no routine well-child visit before aging out/window close,
+  # add one opportunity at window start. The primary model leaves this off.
+  catchup_if_no_routine_visit: false
+
+# Translation from modeled protection to expected hospitalizations averted.
+infant_hospitalization_translation:
+  enabled: true
+  datasource: "nssp"
+  scenario_id: "uptake_50"
+  comparison_window: "early_sep_mar"
+  baseline_window: "baseline_oct_mar"
+  infant_population_file: "data/raw/us_state_infant_population_2023_census_pep.csv"
+  infant_population_year: 2023
+  baseline_hospitalization_risk_per_infant_season: 0.011774214704994403
+  baseline_hospitalization_risk_per_1000_infants: 11.774214704994403
+  burden_source: "Pelletier et al. JAMA Network Open 2025 untreated infants: 2,535 RSV-associated hospitalizations among 215,301 untreated infants."
+  population_source: "U.S. Census Bureau Population Estimates Program, Vintage 2023 Annual Resident Population Estimates by Single Year of Age and Sex, age under 1 year."
+
+# Geographic scope
+geography:
+  # Include all available states and District of Columbia. Exclude only
+  # aggregate rows and territories by default.
+  exclude_jurisdictions:
+    - "USA"
+    - "Region 1"
+    - "Region 2"
+    - "Region 3"
+    - "Region 4"
+    - "Region 5"
+    - "Region 6"
+    - "Region 7"
+    - "Region 8"
+    - "Region 9"
+    - "Region 10"
+    - "AS"
+    - "GU"
+    - "MP"
+    - "PR"
+    - "VI"
+    - "Guam"
+    - "Puerto Rico"
+    - "Virgin Islands"
+    - "National"
+
+  southeast_states:
+    - "Georgia"
+    - "Alabama"
+    - "Mississippi"
+    - "Louisiana"
+    - "South Carolina"
+    - "North Carolina"
+    - "Tennessee"
+    - "Arkansas"
+
+  comparator_states:
+    - "New York"
+    - "Minnesota"
+
+# HHS Region mappings (full state names)
+hhs_regions:
+  1: ["Connecticut", "Maine", "Massachusetts", "New Hampshire", "Rhode Island", "Vermont"]
+  2: ["New Jersey", "New York"]
+  3: ["Delaware", "District of Columbia", "Maryland", "Pennsylvania", "Virginia", "West Virginia"]
+  4: ["Alabama", "Florida", "Georgia", "Kentucky", "Mississippi", "North Carolina", "South Carolina", "Tennessee"]
+  5: ["Illinois", "Indiana", "Michigan", "Minnesota", "Ohio", "Wisconsin"]
+  6: ["Arkansas", "Louisiana", "New Mexico", "Oklahoma", "Texas"]
+  7: ["Iowa", "Kansas", "Missouri", "Nebraska"]
+  8: ["Colorado", "Montana", "North Dakota", "South Dakota", "Utah", "Wyoming"]
+  9: ["Arizona", "California", "Hawaii", "Nevada"]
+  10: ["Alaska", "Idaho", "Oregon", "Washington"]
+
+# Output settings
+output:
+  figure_dpi: 300
+  figure_format: ["png", "pdf"]

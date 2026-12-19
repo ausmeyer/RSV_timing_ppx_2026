@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+._*
+*.log
+data/
+results/
